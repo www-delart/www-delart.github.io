@@ -1,0 +1,32 @@
+<style>/* applies only on pages that use this shortcode */
+.content-column-content img.img-responsive + h1 { margin-top: 35px; }</style>
+<div style="position:relative;left:50%;transform:translateX(-50%);width:800px;max-width:100vw;overflow-x:auto;line-height:0;margin:20px 0">
+<canvas id="oi-cv" width="800" height="800" style="display:block;width:800px;height:800px;image-rendering:pixelated" aria-label="Animated optical illusion"></canvas>
+</div>
+<script>
+(function () {
+  var BG_SRC = '{{ "img/optical-illusion/cat_BG_2_800.png" | absURL }}';       // interlaced image (8 frames, 1 px strips)
+  var BAR_SRC = '{{ "img/optical-illusion/barr_trees-4_800.png" | absURL }}';  // image used as the barrier
+  var W = 800, H = 800, SP = 1, N = 8, P = N * SP;
+  var FPS = 8;    // frames per second
+  var DIR = -1;   // 1 or -1: direction of barrier movement
+  var cv = document.getElementById('oi-cv'), ctx = cv.getContext('2d');
+  var bg = new Image(), bar = new Image(), loaded = 0;
+  function ready() { if (++loaded === 2) requestAnimationFrame(frame); }
+  bg.onload = ready; bar.onload = ready; bg.src = BG_SRC; bar.src = BAR_SRC;
+  function draw(off) {
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(bg, 0, 0, W, H);
+    ctx.save(); ctx.beginPath();
+    for (var b = (((off % P) + P) % P) - P; b < W; b += P) ctx.rect(b + SP, 0, P - SP, H);
+    ctx.clip(); ctx.drawImage(bar, 0, 0, W, H); ctx.restore();
+  }
+  var t0 = null;
+  function frame(ts) {
+    if (t0 === null) t0 = ts;
+    var step = Math.floor((ts - t0) / 1000 * FPS);
+    draw(DIR > 0 ? step % P : (P - (step % P)) % P);
+    requestAnimationFrame(frame);
+  }
+})();
+</script>
