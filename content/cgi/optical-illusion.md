@@ -25,4 +25,6 @@ A second example turns the movement into a story. A kayaker paddles through the 
 
 Here the stroke is the main subject, so the figure is almost white against the dark water, which stays readable even through the narrow slots. As the barrier moves, the blade lifts, dips under the water, pulls and leaves rings on the surface, while the waves keep running in the same loop.
 
+The same idea can also be driven by hand: see [Hand-Controlled Animated Panels](/cgi/hand-controlled-animated-panels/), where a visitor slides or turns the front panel to run the animation.
+
 Best viewed at 100% browser zoom: scaling the image creates moiré on fine strips.

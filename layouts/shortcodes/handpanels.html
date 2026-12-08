@@ -1,0 +1,261 @@
+<style>/* applies only on pages that use this shortcode */
+.content-column-content img.img-responsive + h1 { margin-top: 35px; }
+.hp { position: relative; left: 50%; transform: translateX(-50%); width: 800px; max-width: calc(100vw - 24px); margin: 20px 0; line-height: 1.4; }
+.hp canvas { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; touch-action: none; cursor: grab; }
+.hp canvas.hp-drag { cursor: grabbing; }
+.hp-ctl { display: flex; align-items: center; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
+.hp-ctl label { white-space: nowrap; }
+.hp-ctl input[type=range] { flex: 1; min-width: 120px; accent-color: #666; }
+.hp-ctl output { min-width: 5em; text-align: right; font-variant-numeric: tabular-nums; }
+.hp-ctl button { font: inherit; color: inherit; background: #fff; border: 1px solid #999; padding: 4px 14px; cursor: pointer; }
+.hp-ctl button[aria-pressed=true] { background: #555; color: #fff; border-color: #555; }
+.hp-seg { display: flex; }
+.hp-seg button + button { border-left: 0; }
+</style>
+<div class="hp" id="hp-{{ .Ordinal }}" data-mode="{{ .Get "mode" }}">
+<canvas width="800" height="800" aria-label="{{ .Get "alt" | default "Interactive animated panel" }}"></canvas>
+{{ if eq (.Get "mode") "slide" }}<div class="hp-ctl"><div class="hp-seg" role="group" aria-label="Panel type"><button type="button" data-m="slit" aria-pressed="true">Slits</button><button type="button" data-m="lens" aria-pressed="false">Lenses</button></div><label for="hp-{{ .Ordinal }}-a">Panel position</label><input id="hp-{{ .Ordinal }}-a" class="hp-a" type="range" min="-160" max="160" step="1" value="0"><output class="hp-ao"></output><button type="button" class="hp-play" aria-pressed="false">Play</button></div>{{ end }}
+{{ if eq (.Get "mode") "hoop" }}<div class="hp-ctl"><label for="hp-{{ .Ordinal }}-a">Rotation</label><input id="hp-{{ .Ordinal }}-a" class="hp-a" type="range" min="-90" max="90" step="0.5" value="11"><output class="hp-ao"></output><label for="hp-{{ .Ordinal }}-b">Lens pitch</label><input id="hp-{{ .Ordinal }}-b" class="hp-b" type="range" min="5.4" max="6.8" step="0.01" value="6.3"><output class="hp-bo"></output><button type="button" class="hp-play" aria-pressed="false">Play</button></div>{{ end }}
+{{ if eq (.Get "mode") "wheel" }}<div class="hp-ctl"><label for="hp-{{ .Ordinal }}-a">Front disc rotation</label><input id="hp-{{ .Ordinal }}-a" class="hp-a" type="range" min="0" max="8" step="0.005" value="1.2"><output class="hp-ao"></output><label for="hp-{{ .Ordinal }}-b">Viewing angle</label><input id="hp-{{ .Ordinal }}-b" class="hp-b" type="range" min="-6" max="6" step="0.05" value="0"><output class="hp-bo"></output><button type="button" class="hp-play" aria-pressed="false">Play</button></div>{{ end }}
+</div>
+<script>
+(function () {
+  if (!window.__hp) {
+    var TWO = Math.PI * 2;
+    function mod(a, n) { return ((a % n) + n) % n; }
+    function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+    function sizeFor(cv, cap) { var w = cv.getBoundingClientRect().width || 760; return Math.max(400, Math.min(cap, Math.round(w * Math.min(window.devicePixelRatio || 1, 2)))); }
+    function pt(cv, e, LW) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * LW, y: (e.clientY - r.top) / r.height * LW }; }
+    function playBtn(btn, onStart, onStop) {
+      var on = false;
+      function stop() { if (!on) return; on = false; btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Play'; onStop(); }
+      btn.addEventListener('click', function () { if (on) { stop(); } else { on = true; btn.setAttribute('aria-pressed', 'true'); btn.textContent = 'Stop'; onStart(); } });
+      return stop;
+    }
+    /* ---- hoop: big round frame with a lenticular sheet over three interlaced coloured images */
+    var HF = null, HLW = 800, HR = 275, HRING = 18, PB = 2, TILT = 0.05, FW = 400, CELL = 2;
+    var HPAL = [[0,200,230],[30,200,90],[255,190,40],[255,70,140]];
+    var FX = [[0.021,0.017,0.026,0.014],[0.016,0.024,0.013,0.022],[0.025,0.015,0.019,0.012]];
+    var FY = [[0.013,0.022,0.012,0.019],[0.021,0.012,0.024,0.015],[0.014,0.020,0.017,0.025]];
+    var FP = [[0.2,1.9,3.6,5.1],[1.1,2.8,4.4,0.3],[2.4,4.9,0.9,3.2]];
+    function hbuild() {
+      if (HF) return; HF = [];
+      for (var j = 0; j < 3; j++) {
+        var arr = new Uint8Array(FW * FW * 3);
+        for (var gy = 0; gy < FW; gy++) for (var gx = 0; gx < FW; gx++) {
+          var x = gx * CELL, y = gy * CELL, sw = 0, r = 0, g = 0, b = 0;
+          for (var q = 0; q < 4; q++) { var w = 0.5 + 0.5 * Math.sin(x * FX[j][q] + y * FY[j][q] + FP[j][q]); w = w * w * w; sw += w; r += w * HPAL[q][0]; g += w * HPAL[q][1]; b += w * HPAL[q][2]; }
+          var p = (gy * FW + gx) * 3; arr[p] = r / sw; arr[p + 1] = g / sw; arr[p + 2] = b / sw;
+        }
+        HF[j] = arr;
+      }
+    }
+    function hstripe(qx, qy, o) {
+      var t = (qx + TILT * qy) / PB, i = Math.floor(t), fr = t - i, w = Math.min(1, fr * PB / 0.9);
+      var gx = clamp(Math.floor(qx / CELL), 0, FW - 1), gy = clamp(Math.floor(qy / CELL), 0, FW - 1);
+      var p = (gy * FW + gx) * 3, fa = HF[mod(i - 1, 3)], fb = HF[mod(i, 3)];
+      o[0] = fa[p] + (fb[p] - fa[p]) * w; o[1] = fa[p + 1] + (fb[p + 1] - fa[p + 1]) * w; o[2] = fa[p + 2] + (fb[p + 2] - fa[p + 2]) * w;
+    }
+    function initHoop(root) {
+      var cv = root.querySelector('canvas'), ctx = cv.getContext('2d'), N = 800, sc = 1;
+      var base = document.createElement('canvas'), hoop = document.createElement('canvas');
+      var S = { cx: 400, cy: 400, th: 11 * Math.PI / 180, pl: 6.3 };
+      var rot = root.querySelector('.hp-a'), pitch = root.querySelector('.hp-b'), rotO = root.querySelector('.hp-ao'), pitO = root.querySelector('.hp-bo');
+      var raf = 0, anim = false;
+      function renderBase() {
+        hbuild(); base.width = N; base.height = N;
+        var c = base.getContext('2d'), id = c.createImageData(N, N), d = id.data, o = [0, 0, 0];
+        for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) { hstripe(x / sc, y / sc, o); var p = (y * N + x) * 4; d[p] = o[0] * 0.6; d[p + 1] = o[1] * 0.6; d[p + 2] = o[2] * 0.6; d[p + 3] = 255; }
+        c.putImageData(id, 0, 0);
+      }
+      function renderHoop() {
+        var D = Math.ceil(2 * HR * sc); hoop.width = D; hoop.height = D;
+        var c = hoop.getContext('2d'), id = c.createImageData(D, D), d = id.data, o = [0, 0, 0];
+        var cs = Math.cos(S.th), sn = Math.sin(S.th), pl = S.pl, ox = S.cx - HR, oy = S.cy - HR, k = 0.35;
+        for (var j = 0; j < D; j++) {
+          var dy = (j + 0.5) / sc - HR;
+          for (var i = 0; i < D; i++) {
+            var dx = (i + 0.5) / sc - HR, a = clamp((HR - Math.sqrt(dx * dx + dy * dy)) * sc, 0, 1);
+            if (a <= 0) continue;
+            var u = dx * cs + dy * sn, f = u / pl - Math.floor(u / pl), off = (f - 0.5) * pl;
+            hstripe(ox + dx + HR - cs * off + cs * off * k, oy + dy + HR - sn * off + sn * off * k, o);
+            var sh = 0.84 + 0.2 * Math.sin(Math.PI * f) + 0.06 * Math.exp(-Math.pow((f - 0.3) / 0.09, 2)), p = (j * D + i) * 4;
+            d[p] = Math.min(255, o[0] * sh); d[p + 1] = Math.min(255, o[1] * sh); d[p + 2] = Math.min(255, o[2] * sh); d[p + 3] = a * 255;
+          }
+        }
+        c.putImageData(id, 0, 0);
+      }
+      function knob() { var a = S.th - Math.PI / 2, rr = HR + HRING / 2 + 2; return { x: S.cx + rr * Math.cos(a), y: S.cy + rr * Math.sin(a), r: 14 }; }
+      function draw() {
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(base, 0, 0); renderHoop();
+        ctx.drawImage(hoop, Math.round((S.cx - HR) * sc), Math.round((S.cy - HR) * sc));
+        ctx.save(); ctx.scale(sc, sc);
+        ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+        ctx.beginPath(); ctx.arc(S.cx, S.cy, HR + HRING, 0, TWO); ctx.arc(S.cx, S.cy, HR, 0, TWO, true);
+        var g = ctx.createLinearGradient(S.cx - HR, S.cy - HR, S.cx + HR, S.cy + HR); g.addColorStop(0, '#f6efdd'); g.addColorStop(1, '#cfc5ad');
+        ctx.fillStyle = g; ctx.fill('evenodd'); ctx.shadowColor = 'transparent';
+        ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(40,30,10,0.35)'; ctx.beginPath(); ctx.arc(S.cx, S.cy, HR, 0, TWO); ctx.stroke();
+        var kb = knob(); ctx.beginPath(); ctx.arc(kb.x, kb.y, kb.r, 0, TWO); ctx.fillStyle = '#ffc83d'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#2a2108'; ctx.stroke();
+        ctx.beginPath(); ctx.arc(kb.x, kb.y, 6.5, -2.4, 1.0); ctx.lineWidth = 2.2; ctx.stroke();
+        ctx.restore();
+        var deg = Math.round(S.th * 1800 / Math.PI) / 10; rot.value = deg; rotO.textContent = deg.toFixed(1) + '°'; pitO.textContent = S.pl.toFixed(2);
+      }
+      var drag = null, grab = { x: 0, y: 0 }, stopPlay;
+      cv.addEventListener('pointerdown', function (e) {
+        var p = pt(cv, e, HLW), kb = knob();
+        if (Math.hypot(p.x - kb.x, p.y - kb.y) <= kb.r + 6) drag = 'rot';
+        else if (Math.hypot(p.x - S.cx, p.y - S.cy) <= HR + HRING) { drag = 'move'; grab = { x: p.x - S.cx, y: p.y - S.cy }; }
+        if (drag) { cv.setPointerCapture(e.pointerId); cv.className = 'hp-drag'; stopPlay(); e.preventDefault(); }
+      });
+      cv.addEventListener('pointermove', function (e) {
+        if (!drag) return; var p = pt(cv, e, HLW);
+        if (drag === 'move') { S.cx = clamp(p.x - grab.x, HR - 80, HLW - HR + 80); S.cy = clamp(p.y - grab.y, HR - 80, HLW - HR + 80); }
+        else { S.th = Math.atan2(p.y - S.cy, p.x - S.cx) + Math.PI / 2; if (S.th > Math.PI) S.th -= TWO; }
+        draw();
+      });
+      function up() { drag = null; cv.className = ''; } cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      rot.addEventListener('input', function () { S.th = parseFloat(rot.value) * Math.PI / 180; stopPlay(); draw(); });
+      pitch.addEventListener('input', function () { S.pl = parseFloat(pitch.value); draw(); });
+      stopPlay = playBtn(root.querySelector('.hp-play'), function () {
+        anim = true; var bx = S.cx, by = S.cy, bt = S.th, t0 = performance.now();
+        (function step(ts) { if (!anim) return; var t = (ts - t0) / 1000;
+          S.cx = clamp(bx + 70 * Math.sin(t * 0.9), HR - 80, HLW - HR + 80); S.cy = clamp(by + 50 * Math.sin(t * 0.6 + 1), HR - 80, HLW - HR + 80); S.th = bt + 0.45 * Math.sin(t * 0.5);
+          draw(); raf = requestAnimationFrame(step); })(t0);
+      }, function () { anim = false; cancelAnimationFrame(raf); });
+      function size() { N = sizeFor(cv, 1000); sc = N / HLW; cv.width = N; cv.height = N; renderBase(); draw(); }
+      var t = null; window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(size, 150); });
+      size();
+    }
+    /* ---- wheel: radial strips behind, radial lenses in front; a few degrees of turn spin the coloured sectors */
+    var WLW = 800, WR = 340, NG = 90, NL = 89, WK = 0.05, DARK = [10, 12, 70];
+    var FD = [ { A: [255,40,160], B: [255,150,30], a: 2.4 }, { A: [0,200,230], B: [30,200,90], a: 0.6 }, { A: [70,60,230], B: [255,215,40], a: -1.2 } ];
+    function wfield(j, x, y, o) {
+      var f = FD[j], t = clamp(0.5 + 0.5 * (x * Math.cos(f.a) + y * Math.sin(f.a)), 0, 1);
+      var r = Math.sqrt(x * x + y * y), m = clamp((r - 0.07) / 0.3, 0, 1); m = m * m * (3 - 2 * m);
+      o[0] = DARK[0] + (f.A[0] + (f.B[0] - f.A[0]) * t - DARK[0]) * m; o[1] = DARK[1] + (f.A[1] + (f.B[1] - f.A[1]) * t - DARK[1]) * m; o[2] = DARK[2] + (f.A[2] + (f.B[2] - f.A[2]) * t - DARK[2]) * m;
+    }
+    function initWheel(root) {
+      var cv = root.querySelector('canvas'), ctx = cv.getContext('2d'), N = 800, sc = 1, disc = document.createElement('canvas');
+      var S = { cx: 400, cy: 400, al: 1.2 * Math.PI / 180, view: 0 };
+      var rot = root.querySelector('.hp-a'), view = root.querySelector('.hp-b'), rotO = root.querySelector('.hp-ao'), viewO = root.querySelector('.hp-bo');
+      var A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0], raf = 0, anim = false;
+      function renderDisc() {
+        var D = Math.ceil(2 * WR * sc); disc.width = D; disc.height = D;
+        var c = disc.getContext('2d'), id = c.createImageData(D, D), d = id.data, lp = TWO / NL, gp = TWO / (3 * NG);
+        for (var j = 0; j < D; j++) {
+          var dy = (j + 0.5) / sc - WR;
+          for (var i = 0; i < D; i++) {
+            var dx = (i + 0.5) / sc - WR, r = Math.sqrt(dx * dx + dy * dy), a = clamp((WR - r) * sc, 0, 1);
+            if (a <= 0) continue;
+            var phi = Math.atan2(dy, dx), real = (phi - S.al) / lp, li = Math.floor(real), f = real - li;
+            var ps = (li + 0.5) * lp + S.al + (f - 0.5) * lp * WK + S.view * gp * 0.5;
+            var t = ps / gp, idx = Math.floor(t), fr = t - idx, wpx = r * gp, nx = dx / WR, ny = dy / WR;
+            wfield(mod(idx, 3), nx, ny, A); wfield(mod(idx - 1, 3), nx, ny, B);
+            var w = clamp(fr * wpx / 1.2, 0, 1), cr = B[0] + (A[0] - B[0]) * w, cg = B[1] + (A[1] - B[1]) * w, cb = B[2] + (A[2] - B[2]) * w;
+            var sm = clamp((wpx - 0.8) / 1.4, 0, 1);
+            if (sm < 1) { wfield(0, nx, ny, A); wfield(1, nx, ny, B); wfield(2, nx, ny, C);
+              cr = (A[0] + B[0] + C[0]) / 3 * (1 - sm) + cr * sm; cg = (A[1] + B[1] + C[1]) / 3 * (1 - sm) + cg * sm; cb = (A[2] + B[2] + C[2]) / 3 * (1 - sm) + cb * sm; }
+            var sh = 0.97 + 0.06 * Math.sin(Math.PI * f), p = (j * D + i) * 4;
+            d[p] = Math.min(255, cr * sh); d[p + 1] = Math.min(255, cg * sh); d[p + 2] = Math.min(255, cb * sh); d[p + 3] = a * 255;
+          }
+        }
+        c.putImageData(id, 0, 0);
+      }
+      function draw() {
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.save(); ctx.scale(sc, sc);
+        var wg = ctx.createLinearGradient(0, 0, 0, WLW); wg.addColorStop(0, '#f7f6f3'); wg.addColorStop(1, '#e4e2dc'); ctx.fillStyle = wg; ctx.fillRect(0, 0, WLW, WLW);
+        ctx.fillStyle = '#cfcdc6'; ctx.fillRect(0, WLW - 40, WLW, 40);
+        for (var k = 4; k >= 1; k--) { ctx.beginPath(); ctx.arc(S.cx + k * 2.5, S.cy + k * 3.5, WR + k * 3, 0, TWO); ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(70,80,110,' + (0.34 - k * 0.05) + ')'; ctx.stroke(); }
+        ctx.restore(); renderDisc(); ctx.drawImage(disc, Math.round((S.cx - WR) * sc), Math.round((S.cy - WR) * sc));
+        ctx.save(); ctx.scale(sc, sc);
+        ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(S.cx, S.cy, WR, 0, TWO); ctx.stroke();
+        ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(40,50,80,0.5)'; ctx.beginPath(); ctx.arc(S.cx, S.cy, WR + 1.5, 0, TWO); ctx.stroke();
+        var ka = -Math.PI / 4 + S.al, kx = S.cx + (WR + 10) * Math.cos(ka), ky = S.cy + (WR + 10) * Math.sin(ka);
+        ctx.fillStyle = '#ffc83d'; ctx.strokeStyle = '#2a2108'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(kx, ky, 11, 0, TWO); ctx.fill(); ctx.stroke();
+        ctx.restore();
+        var deg = S.al * 180 / Math.PI; rot.value = deg; rotO.textContent = deg.toFixed(2) + '°'; viewO.textContent = S.view.toFixed(1);
+      }
+      var drag = false, last = 0, stopPlay;
+      function ang(e) { var p = pt(cv, e, WLW); return Math.atan2(p.y - S.cy, p.x - S.cx); }
+      cv.addEventListener('pointerdown', function (e) { var p = pt(cv, e, WLW); if (Math.hypot(p.x - S.cx, p.y - S.cy) <= WR + 20) { drag = true; last = ang(e); stopPlay(); cv.setPointerCapture(e.pointerId); cv.className = 'hp-drag'; e.preventDefault(); } });
+      cv.addEventListener('pointermove', function (e) { if (!drag) return; var a = ang(e), d = a - last; if (d > Math.PI) d -= TWO; if (d < -Math.PI) d += TWO; last = a; S.al = mod(S.al + d * 0.04, TWO / NL); draw(); });
+      function up() { drag = false; cv.className = ''; } cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      rot.addEventListener('input', function () { S.al = parseFloat(rot.value) * Math.PI / 180; stopPlay(); draw(); });
+      view.addEventListener('input', function () { S.view = parseFloat(view.value); draw(); });
+      stopPlay = playBtn(root.querySelector('.hp-play'), function () {
+        anim = true; var t0 = performance.now(), a0 = S.al;
+        (function step(ts) { if (!anim) return; S.al = mod(a0 + (ts - t0) / 1000 * 0.012, TWO / NL); draw(); raf = requestAnimationFrame(step); })(t0);
+      }, function () { anim = false; cancelAnimationFrame(raf); });
+      function size() { N = sizeFor(cv, 800); sc = N / WLW; cv.width = N; cv.height = N; draw(); }
+      var t = null; window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(size, 150); });
+      size();
+    }
+    /* ---- slide: a hand-moved panel (slits or lenses) in front of an interlaced 8-frame animation */
+    function initSlide(root) {
+      var LW = 800, N8 = 8, TR = 160, DRAG = 0.25;
+      var cv = root.querySelector('canvas'), ctx = cv.getContext('2d'), N = 800, sc = 1;
+      var img = { bg: new Image(), bar: new Image() }, ready = 0, bgData = null;
+      var pos = root.querySelector('.hp-a'), posO = root.querySelector('.hp-ao'), segs = root.querySelectorAll('.hp-seg button');
+      var S = { s: 0, mode: 'slit' }, anim = false, raf = 0, drag = false, lastX = 0, stopPlay;
+      function onload() { if (++ready === 2) { var c = document.createElement('canvas'); c.width = LW; c.height = LW; var cc = c.getContext('2d'); cc.drawImage(img.bg, 0, 0, LW, LW); bgData = cc.getImageData(0, 0, LW, LW); draw(); } }
+      img.bg.onload = onload; img.bar.onload = onload; img.bg.src = root.getAttribute('data-bg'); img.bar.src = root.getAttribute('data-bar');
+      var lensC = document.createElement('canvas'); lensC.width = LW; lensC.height = LW;
+      function drawLens(s) {
+        var c = lensC.getContext('2d'), out = c.createImageData(LW, LW), o = out.data, src = bgData.data;
+        for (var x = 0; x < LW; x++) {
+          var u = x - s, p = u / N8 - 0.5, n0 = Math.floor(p), t = p - n0;
+          var x0 = clamp(N8 * n0 + s + 4, 0, LW - 1), x1 = clamp(N8 * (n0 + 1) + s + 4, 0, LW - 1);
+          for (var y = 0; y < LW; y++) { var q = (y * LW + x) * 4, a = (y * LW + x0) * 4, b = (y * LW + x1) * 4;
+            o[q] = src[a] + (src[b] - src[a]) * t; o[q + 1] = src[a + 1] + (src[b + 1] - src[a + 1]) * t; o[q + 2] = src[a + 2] + (src[b + 2] - src[a + 2]) * t; o[q + 3] = 255; }
+        }
+        c.putImageData(out, 0, 0);
+      }
+      function draw() {
+        if (ready < 2) return;
+        var s = Math.round(S.s);
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#10152c'; ctx.fillRect(0, 0, N, N);
+        ctx.save(); ctx.scale(sc, sc); ctx.beginPath(); ctx.rect(20, 20, LW - 40, LW - 100); ctx.clip();
+        if (S.mode === 'slit') {
+          ctx.drawImage(img.bg, 0, 0, LW, LW);
+          ctx.save(); ctx.beginPath();
+          for (var b = mod(s, N8) - N8; b < LW; b += N8) ctx.rect(b + 1, 0, N8 - 1, LW);
+          ctx.clip(); ctx.drawImage(img.bar, s, 0, LW, LW);
+          ctx.save(); ctx.translate(s, 0); ctx.scale(-1, 1); ctx.drawImage(img.bar, 0, 0, LW, LW); ctx.restore();
+          ctx.save(); ctx.translate(s + LW, 0); ctx.scale(-1, 1); ctx.drawImage(img.bar, -LW, 0, LW, LW); ctx.restore();
+          ctx.restore();
+        } else { drawLens(s); ctx.drawImage(lensC, 0, 0); }
+        ctx.restore();
+        ctx.save(); ctx.scale(sc, sc);
+        ctx.lineWidth = 20; ctx.strokeStyle = '#2a2f55'; ctx.strokeRect(10, 10, LW - 20, LW - 80);
+        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.strokeRect(20, 20, LW - 40, LW - 100);
+        var tx0 = 120, tx1 = LW - 120, ty = LW - 36;
+        ctx.lineCap = 'round'; ctx.lineWidth = 10; ctx.strokeStyle = '#1f2650'; ctx.beginPath(); ctx.moveTo(tx0, ty); ctx.lineTo(tx1, ty); ctx.stroke();
+        var kx = LW / 2 + S.s * ((tx1 - tx0) / 2 / TR);
+        ctx.fillStyle = '#ffc83d'; ctx.strokeStyle = '#2a2108'; ctx.lineWidth = 2; ctx.beginPath(); if (ctx.roundRect) { ctx.roundRect(kx - 30, ty - 15, 60, 30, 15); } else { ctx.rect(kx - 30, ty - 15, 60, 30); } ctx.fill(); ctx.stroke();
+        ctx.restore();
+        pos.value = Math.round(S.s); posO.textContent = (S.s > 0 ? '+' : '') + Math.round(S.s);
+      }
+      function setS(v) { S.s = clamp(v, -TR, TR); draw(); }
+      cv.addEventListener('pointerdown', function (e) { drag = true; lastX = pt(cv, e, LW).x; stopPlay(); cv.setPointerCapture(e.pointerId); cv.className = 'hp-drag'; e.preventDefault(); });
+      cv.addEventListener('pointermove', function (e) { if (!drag) return; var x = pt(cv, e, LW).x; setS(S.s + (x - lastX) * DRAG); lastX = x; });
+      function up() { drag = false; cv.className = ''; } cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+      pos.addEventListener('input', function () { stopPlay(); setS(parseFloat(pos.value)); });
+      segs.forEach(function (b) { b.addEventListener('click', function () { S.mode = b.getAttribute('data-m'); segs.forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); }); draw(); }); });
+      stopPlay = playBtn(root.querySelector('.hp-play'), function () {
+        anim = true; var t0 = performance.now(), s0 = S.s;
+        (function step(ts) { if (!anim) return; var t = (ts - t0) / 1000; setS(s0 + 60 * Math.sin(t * 0.3)); raf = requestAnimationFrame(step); })(t0);
+      }, function () { anim = false; cancelAnimationFrame(raf); });
+      function size() { N = sizeFor(cv, 1000); sc = N / LW; cv.width = N; cv.height = N; draw(); }
+      var t = null; window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(size, 150); });
+      size();
+    }
+    window.__hp = { init: function (root) { var m = root.getAttribute('data-mode'); if (m === 'hoop') initHoop(root); else if (m === 'wheel') initWheel(root); else initSlide(root); } };
+  }
+  var root = document.getElementById('hp-{{ .Ordinal }}');
+  root.setAttribute('data-bg', '{{ .Get "bg" | absURL }}'); root.setAttribute('data-bar', '{{ .Get "bar" | absURL }}');
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) { if (es[0].isIntersecting) { io.disconnect(); window.__hp.init(root); } }, { rootMargin: '200px' });
+    io.observe(root);
+  } else { window.__hp.init(root); }
+})();
+</script>
