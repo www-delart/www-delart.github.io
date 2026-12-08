@@ -19,4 +19,10 @@ As the barrier moves, each slot reveals the next frame, and the picture moves. H
 
 The same principle works in print and on a wall: the viewer's own walk along a striped surface can replace the moving barrier. This makes the technique useful for large images in public spaces.
 
+A second example turns the movement into a story. A kayaker paddles through the reeds: the figure, the kayak and the paddle are modelled and animated in 3D, flattened into eight frames of one full stroke, and hidden behind a screen of reeds and cattails.
+
+{{< scanimation bg="img/optical-illusion-kayak/kayak_BG_800.png" bar="img/optical-illusion-kayak/barr_reeds_800.png" alt="Animated optical illusion: a kayaker paddling behind reeds" fps="8" dir="1" >}}
+
+Here the stroke is the main subject, so the figure is almost white against the dark water, which stays readable even through the narrow slots. As the barrier moves, the blade lifts, dips under the water, pulls and leaves rings on the surface, while the waves keep running in the same loop.
+
 Best viewed at 100% browser zoom: scaling the image creates moiré on fine strips.
